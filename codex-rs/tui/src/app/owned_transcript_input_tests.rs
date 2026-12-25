@@ -651,6 +651,72 @@ async fn submitting_a_draft_from_history_queues_once_and_follows_immediately() -
 }
 
 #[tokio::test]
+async fn preserve_scroll_on_submit_keeps_the_same_row_until_empty_enter() -> Result<()> {
+    let (mut app, mut events, _operations) = make_test_app_with_channels().await;
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    let size = Size::new(/*width*/ 80, /*height*/ 16);
+    tui.terminal.resize(size)?;
+    app.chat_widget.local_settings.tui.preserve_scroll_on_submit = true;
+    app.transcript_cells = vec![Arc::new(PlainHistoryCell::new(
+        (0..40).map(|row| format!("row {row}").into()).collect(),
+    ))];
+    app.render_owned_transcript(&mut tui, size)?;
+    app.jump_to_transcript_entry(/*index*/ 0);
+    app.scroll_transcript(/*rows*/ 5);
+    app.render_owned_transcript(&mut tui, size)?;
+    let visible_rows = |tui: &tui::Tui| {
+        screen(tui)
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("row "))
+            .take(3)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let before = visible_rows(&tui);
+    insta::assert_snapshot!(before, @"
+    row 5
+    row 6
+    row 7
+    ");
+
+    for (key, text) in [
+        (KeyCode::Enter, "send"),
+        (KeyCode::Tab, "queue"),
+        (KeyCode::Tab, "/tmp/a explain this"),
+    ] {
+        app.chat_widget
+            .set_queue_submissions_until_session_configured(key == KeyCode::Tab);
+        app.chat_widget.apply_external_edit(text.into());
+        app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(key.into()))
+            .await?;
+        assert!(events.try_recv().is_err(), "unexpected FollowTranscript");
+        app.transcript_cells
+            .push(Arc::new(PlainHistoryCell::new(vec!["new output".into()])));
+        app.render_owned_transcript(&mut tui, size)?;
+        assert!(!app.transcript_view.is_following());
+        assert_eq!(visible_rows(&tui), before);
+    }
+    for text in ["", "at bottom"] {
+        app.chat_widget.apply_external_edit(text.into());
+        app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(KeyCode::Enter.into()))
+            .await?;
+        app.render_owned_transcript(&mut tui, size)?;
+        assert!(app.transcript_view.is_following());
+        assert!(screen(&tui).contains("new output"));
+    }
+    assert_eq!(
+        app.chat_widget.queued_user_message_texts(),
+        vec!["send", "queue", "/tmp/a explain this", "at bottom"]
+    );
+    server.shutdown().await?;
+    tui.set_owned_screen(/*owned*/ false)?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn enter_preserves_search_backtrack_and_modal_ownership_while_scrolled() -> Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
