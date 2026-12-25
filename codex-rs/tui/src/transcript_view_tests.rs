@@ -1922,6 +1922,175 @@ fn late_tool_result_stays_independent_across_turns() {
 }
 
 #[test]
+fn subagent_activity_respects_folding_and_retains_agent_links() {
+    use crate::terminal_hyperlinks::ReaderLink;
+    use codex_app_server_protocol::CollabAgentToolCallStatus;
+    use codex_app_server_protocol::SubAgentActivityKind::*;
+    use codex_app_server_protocol::ThreadItemPayload;
+    use codex_protocol::models::MessagePhase::FinalAnswer;
+
+    let agent = codex_protocol::ThreadId::new();
+    let event = |kind| -> Arc<dyn HistoryCell> {
+        let item = ThreadItemPayload::SubAgentActivity {
+            id: format!("{kind:?}"),
+            kind,
+            agent_thread_id: agent.to_string(),
+            agent_path: "/root/helper".into(),
+            model: None,
+            reasoning_effort: None,
+        };
+        Arc::new(crate::multi_agents::sub_agent_activity_history_cell(&item).unwrap())
+    };
+    let wait = |status| -> Arc<dyn HistoryCell> {
+        let item = ThreadItemPayload::CollabAgentToolCall {
+            id: "wait".into(),
+            tool: codex_app_server_protocol::CollabAgentTool::Wait,
+            status,
+            sender_thread_id: agent.to_string(),
+            receiver_thread_ids: vec![],
+            prompt: None,
+            model: None,
+            reasoning_effort: None,
+            agents_states: Default::default(),
+        };
+        Arc::new(
+            crate::multi_agents::tool_call_history_cell(&item, None, |_| Default::default())
+                .unwrap(),
+        )
+    };
+    let mut cells = vec![prompt("Delegate"), event(Started)];
+    let mut view = TranscriptView {
+        agent_links: Some(crate::backend_id::BackendId::new()),
+        ..Default::default()
+    };
+    view.sync_turn_details(&cells, true, None);
+    let original = turn_screen(&mut view, &cells);
+    assert!(original.contains("Started"));
+    let settings: codex_config::types::Tui =
+        toml::from_str("collapse_subagent_activity = true").unwrap();
+    view.collapse_subagent_activity = settings.collapse_subagent_activity;
+    view.sync_turn_details(&cells, true, None);
+    let running = turn_screen(&mut view, &cells);
+    assert!(running.contains("▸ 1 subagent event"), "{running}");
+    assert!(!running.contains("/root/helper"));
+
+    let mut replay = cells.clone();
+    replay.push(assistant_message("Done", Some(FinalAnswer)));
+    replay.push(Arc::new(crate::history_cell::FinalMessageSeparator::new(
+        None, None,
+    )));
+    view.sync_turn_details(&replay, true, None);
+    let untimed = turn_screen(&mut view, &replay);
+    assert!(untimed.contains("▸ 1 subagent event"), "{untimed}");
+    assert!(!untimed.contains("previous message"), "{untimed}");
+
+    replay.insert(1, assistant_message("Checking.", None));
+    view.sync_turn_details(&replay, true, None);
+    let mixed = turn_screen(&mut view, &replay);
+    assert!(
+        mixed.contains("▸ 1 subagent event · 1 previous message"),
+        "{mixed}"
+    );
+
+    let mut commands = cells.clone();
+    for id in ["lint", "test"] {
+        let mut command = crate::exec_cell::new_active_exec_command(
+            id.into(),
+            vec!["just".into(), id.into()],
+            Vec::new(),
+            codex_app_server_protocol::CommandExecutionSource::Agent,
+            /*interaction_input*/ None,
+            /*animations_enabled*/ false,
+        );
+        command.complete_call(id, Default::default(), std::time::Duration::ZERO);
+        commands.push(Arc::new(command));
+    }
+    view.sync_turn_details(&commands, true, None);
+    let mixed = turn_screen(&mut view, &commands);
+    assert!(
+        mixed.contains("▸ 1 subagent event · Ran 2 commands"),
+        "{mixed}"
+    );
+
+    cells.push(wait(CollabAgentToolCallStatus::InProgress));
+    cells.push(event(Completed));
+    cells.push(wait(CollabAgentToolCallStatus::Completed));
+    cells.push(event(Interacted));
+    cells.push(event(Completed));
+    cells.push(event(Interrupted));
+    view.sync_turn_details(&cells, true, None);
+    let mixed = turn_screen(&mut view, &cells);
+    assert!(mixed.contains("▸ 4 subagent events · Waited"), "{mixed}");
+    assert!(mixed.contains("Interrupted"));
+    assert_eq!(mixed.matches("/root/helper").count(), 1);
+
+    // The live group opens both the original events and the wait phases.
+    view.handle_key(KeyCode::F(4).into(), &cells);
+    view.handle_key(KeyCode::Enter.into(), &cells);
+    let live = turn_screen(&mut view, &cells);
+    assert!(live.contains("Waiting"), "{live}");
+    assert_eq!(live.matches("/root/helper").count(), 5, "{live}");
+    view.handle_key(KeyCode::Enter.into(), &cells);
+    assert_eq!(turn_screen(&mut view, &cells), mixed);
+
+    cells.pop();
+    cells.push(assistant_message("Done", Some(FinalAnswer)));
+    cells.push(Arc::new(crate::history_cell::FinalMessageSeparator::new(
+        Some(11),
+        None,
+    )));
+    view.sync_turn_details(&cells, true, None);
+    let settled = text(&render(
+        &mut view, &cells, /*width*/ 80, /*height*/ 16,
+    ));
+    insta::assert_snapshot!(settled.trim(), @r"
+    › Delegate
+
+
+    ▸ 4 subagent events · Worked for 11s
+
+    • Done
+    ");
+
+    let closed = turn_screen(&mut view, &cells);
+    assert!(!closed.contains("/root/helper"));
+
+    let click = |view: &mut TranscriptView, column, row| {
+        let event = |kind| MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        view.handle_mouse(event(MouseEventKind::Down(MouseButton::Left)), &cells);
+        view.handle_mouse(event(MouseEventKind::Up(MouseButton::Left)), &cells)
+    };
+    let row = closed
+        .lines()
+        .position(|line| line.contains("▸ 4 subagent events"))
+        .unwrap() as u16;
+    click(&mut view, 5, row);
+    let expanded = turn_screen(&mut view, &cells);
+    assert_eq!(expanded.matches("4 subagent events").count(), 1);
+    assert_eq!(expanded.matches("/root/helper").count(), 4, "{expanded}");
+    assert!(expanded.contains("• Waiting"), "{expanded}");
+    assert!(expanded.contains("• Waited"), "{expanded}");
+    let link = view
+        .area
+        .positions()
+        .find(|p| view.reader_link_at(p.x, p.y) == Some(ReaderLink::Agent(agent)))
+        .unwrap();
+    assert!(
+        matches!(click(&mut view, link.x, link.y), Some(ViewAction::OpenAgent(id)) if id == agent)
+    );
+    click(&mut view, 5, row);
+    assert_eq!(turn_screen(&mut view, &cells), closed);
+
+    view.sync_turn_details(&cells, false, None);
+    assert!(turn_screen(&mut view, &cells).contains("Interacted with"));
+}
+
+#[test]
 fn tool_groups_expand_independently_inside_a_completed_turn() {
     use crate::exec_cell::CommandOutput;
     use crate::exec_cell::new_active_exec_command;
