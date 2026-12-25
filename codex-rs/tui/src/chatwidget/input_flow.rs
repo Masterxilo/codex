@@ -3,8 +3,7 @@
 //! The queue data itself lives in `input_queue`; this module owns the app-level
 //! effects around taking composer input, submitting user turns, draining queued
 //! follow-ups, and restoring draft state across interrupts or thread switches.
-//! Composer submissions resume transcript following before dispatch or startup queueing,
-//! except for reversible settings pickers that preserve the reading position.
+//! By default, sending a prompt or queueing input resumes transcript following.
 
 use super::*;
 use crate::bottom_pane::prompt_args::parse_slash_name;
@@ -152,7 +151,11 @@ impl ChatWidget {
                 {
                     return;
                 }
-                self.app_event_tx.send(AppEvent::FollowTranscript);
+                if !self.local_settings.tui.preserve_scroll_on_submit
+                    || user_message.text.starts_with('!')
+                {
+                    self.app_event_tx.send(AppEvent::FollowTranscript);
+                }
                 let should_submit_now = !self.cloud_input_waiting()
                     && self.is_session_configured()
                     && (!self.is_plan_streaming_in_tui()
@@ -193,7 +196,9 @@ impl ChatWidget {
                 } else {
                     self.user_message_from_submission(text, text_elements)
                 };
-                if self.queue_user_message_with_options(user_message, action, pending_pastes) {
+                if self.queue_user_message_with_options(user_message, action, pending_pastes)
+                    && !self.local_settings.tui.preserve_scroll_on_submit
+                {
                     self.app_event_tx.send(AppEvent::FollowTranscript);
                 }
             }

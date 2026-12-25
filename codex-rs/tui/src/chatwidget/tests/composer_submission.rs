@@ -520,6 +520,31 @@ async fn composer_submission_sends_once_and_requests_latest() {
     assert!(operations.try_recv().is_err());
     assert_eq!(chat.composer_text_with_pending(), "");
 }
+
+#[tokio::test]
+async fn preserve_scroll_on_submit_follows_direct_shell_commands_but_not_prompts() {
+    let (mut chat, mut events, mut operations) =
+        make_chatwidget_manual(/*model_override*/ None).await;
+    chat.thread_id = Some(ThreadId::new());
+    chat.local_settings.tui = toml::from_str("preserve_scroll_on_submit = true").unwrap();
+    chat.apply_external_edit("explain the first step".into());
+    while events.try_recv().is_ok() {}
+    chat.handle_key_event(KeyCode::Enter.into());
+
+    assert_matches!(next_submit_op(&mut operations), Op::UserTurn { .. });
+    assert!(operations.try_recv().is_err());
+    let mut followed = || {
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::FollowTranscript))
+    };
+    assert!(!followed());
+
+    chat.thread_id = None;
+    chat.apply_external_edit("!echo test".into());
+    chat.handle_key_event(KeyCode::Enter.into());
+    assert!(followed());
+}
+
 #[tokio::test]
 async fn dot_composer_sends_expanded_paste_only_to_the_open_room() {
     for key in [KeyCode::Tab, KeyCode::Enter] {

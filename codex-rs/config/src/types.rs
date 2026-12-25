@@ -1053,6 +1053,10 @@ pub struct Tui {
     #[serde(default = "default_true")]
     pub question_esc_back: bool,
 
+    /// Keep the fullscreen transcript at the current reading position when sending a prompt or queueing input.
+    #[serde(default)]
+    pub preserve_scroll_on_submit: bool,
+
     /// Start the TUI in raw scrollback mode for copy-friendly transcript output.
     /// Defaults to `false`.
     #[serde(default)]

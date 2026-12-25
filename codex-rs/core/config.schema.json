@@ -6216,6 +6216,11 @@
           "default": "composer",
           "description": "Where the terminal pet should anchor vertically.\n\nDefaults to `composer`, which follows the current TUI composer viewport."
         },
+        "preserve_scroll_on_submit": {
+          "default": false,
+          "description": "Keep the fullscreen transcript at the current reading position when sending a prompt or queueing input.",
+          "type": "boolean"
+        },
         "presets": {
           "additionalProperties": {
             "$ref": "#/definitions/Preset"
