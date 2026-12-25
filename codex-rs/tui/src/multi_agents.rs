@@ -365,7 +365,9 @@ pub(crate) fn sub_agent_activity_history_cell(
         format!("`{agent_path}`").fg(accent_color()),
         parse_thread_id(agent_thread_id),
     );
-    Some(collab_event(title, Vec::new()))
+    let mut cell = collab_event(title, Vec::new());
+    cell.routine_subagent_event = *kind != SubAgentActivityKind::Interrupted;
+    Some(cell)
 }
 
 fn push_agent_label(line: &mut HyperlinkLine, span: Span<'static>, id: Option<ThreadId>) {
