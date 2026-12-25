@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+exec "$(dirname -- "$0")/codex-rs/target/release/codex" --profile my-codex "$@"
