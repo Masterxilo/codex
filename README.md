@@ -1,3 +1,82 @@
+# my-codex
+
+This personal fork of [OpenAI Codex](https://github.com/openai/codex) combines two optional changes to the full-screen terminal interface. The default branch, `my-codex`, tracks development on `main`. For everyday use, build [`my-codex-release`](https://github.com/Masterxilo/codex/tree/my-codex-release). The `my-codex` launcher runs the local build alongside the official `codex` command.
+
+The Windows and Ubuntu checkouts each live at `~/code/codex` in their respective home directories. Ubuntu runs under Windows Subsystem for Linux (WSL). Both use [Masterxilo/codex](https://github.com/Masterxilo/codex) as `origin` and [openai/codex](https://github.com/openai/codex) as `upstream`.
+
+```text
+upstream/main --> main
+                   |-- tui/preserve-scroll-on-submit -- PR #1 --+
+                   |-- tui/collapse-subagent-activity - PR #2 --+--> my-codex
+                   +-- my-codex-customizations -----------------+
+
+upstream stable tag + the same three changes ------------------> my-codex-release
+```
+
+## Keeping the fork current
+
+Give each upstream-compatible proposal its own branch and pull request against this fork’s `main`. Keep fork-only changes, including this README and the launchers, on `my-codex-customizations` and never submit them upstream.
+
+1. Fast-forward local `main` to the chosen commit on `upstream/main`. Rebase every proposal and `my-codex-customizations` onto that same commit.
+2. Keep **one self-contained commit per source branch**. Fold all later edits, compatibility fixes and conflict resolutions into that commit.
+3. Rebuild `my-codex` from `main` with one copy per proposal and one for customizations, currently **three commits**. Record each source commit ID. Use no merge commits and keep the original pull request commits out of the history so the reviews stay open.
+4. For each new [stable release](https://github.com/openai/codex/releases/latest), replay the same three changes onto its official tag as `my-codex-release`. Keep any compatibility fixes in the corresponding copy. Run [`cargo update --workspace`](https://github.com/openai/codex/blob/rust-v0.180.0/.github/actions/build-bazel-release/action.yml#L20-L24) in `codex-rs` and include the reviewed workspace version changes to `Cargo.lock` in the release customization commit.
+5. Verify both builds against the tested changes and check the remote tips. Publish atomically with an explicit `--force-with-lease` for each rewritten branch. Never force-push `main`.
+
+**Stop before publishing** if upstream rewrites history or compatibility requires substantial rework. Keep all published branches at the last working revision. Tell the fork owner what changed, how much work the update needs and what decision is required.
+
+## Optional settings
+
+| Option | Behavior | Details |
+| --- | --- | --- |
+| `preserve_scroll_on_submit` | Keep the top row in view when sending a prompt or queueing input. A command such as `/model` can still jump to the end when it runs. | [PR #1](https://github.com/Masterxilo/codex/pull/1) · [Issue](https://github.com/openai/codex/issues/62414) · [Demo](https://github.com/openai/codex/issues/62414#issuecomment-7997457262) |
+| `collapse_subagent_activity` | Fold routine subagent updates into an expandable summary. Requires `collapse_turn_details`. | [PR #2](https://github.com/Masterxilo/codex/pull/2) · [Issue](https://github.com/openai/codex/issues/62999) · [Demo](https://github.com/openai/codex/issues/62999#issuecomment-7997468222) |
+
+Both options default to `false`. The launchers select `--profile my-codex`. To enable both options, copy [`my-codex.config.toml`](./my-codex.config.toml) to each Codex home directory (`~/.codex` by default, or `CODEX_HOME` if set). If the file already exists, merge the settings below into it. The profile inherits all other settings from `config.toml`.
+
+```toml
+[tui]
+fullscreen_transcript = true
+collapse_turn_details = true
+preserve_scroll_on_submit = true
+collapse_subagent_activity = true
+```
+
+Both options use the full-screen transcript. Subagent folding builds on `collapse_turn_details`, introduced in [Codex 0.169.0](https://github.com/openai/codex/releases/tag/rust-v0.169.0), and requires it to be enabled.
+
+## Build and run
+
+Development builds report `0.0.0`, which [can affect model availability](https://github.com/openai/codex/issues/55658#issuecomment-6391998081). The release branch inherits the version from the official tag, currently [`rust-v0.180.0`](https://github.com/openai/codex/releases/tag/rust-v0.180.0). The lockfile is already updated for `--locked` builds.
+
+In a fresh clone, select the release branch and record the exact fork revision before building. The version number alone cannot distinguish the fork from the official release.
+
+```text
+git switch my-codex-release
+git rev-parse HEAD
+```
+
+Install the [build prerequisites](./docs/install.md#build-from-source), then run the command for your platform from `codex-rs`.
+
+**Windows PowerShell**
+
+```powershell
+cargo build --release --locked --package codex-cli --bin codex `
+  --package codex-code-mode-host --bin codex-code-mode-host `
+  --package codex-windows-sandbox --bin codex-command-runner --bin codex-windows-sandbox-setup
+```
+
+**Ubuntu on WSL**
+
+```bash
+cargo build --release --locked --package codex-cli --bin codex \
+  --package codex-code-mode-host --bin codex-code-mode-host \
+  --package codex-bwrap --bin bwrap
+```
+
+Return to the checkout root and start an interactive session with `./my-codex.ps1` in PowerShell or `./my-codex` in Ubuntu. The launchers use the binary under `codex-rs/target/release` and keep your working directory.
+
+---
+
 <p align="center"><strong>Codex CLI</strong> is a coding agent from OpenAI that runs locally on your computer.
 <p align="center">
   <img src="https://github.com/openai/codex/blob/main/.github/codex-cli-splash.png" alt="Codex CLI splash" width="80%" />

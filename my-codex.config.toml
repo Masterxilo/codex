@@ -1,0 +1,5 @@
+[tui]
+fullscreen_transcript = true
+collapse_turn_details = true
+preserve_scroll_on_submit = true
+collapse_subagent_activity = true
