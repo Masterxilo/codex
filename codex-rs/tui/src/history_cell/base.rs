@@ -66,17 +66,19 @@ impl<C: HistoryCell> HistoryCell for LabeledToolCell<C> {
 #[derive(Debug)]
 pub(crate) struct WebHyperlinkHistoryCell {
     lines: Vec<HyperlinkLine>,
+    pub(crate) routine_subagent_event: bool,
 }
 
 impl WebHyperlinkHistoryCell {
     pub(crate) fn new(lines: Vec<Line<'static>>) -> Self {
-        Self {
-            lines: crate::terminal_hyperlinks::annotate_web_urls(lines),
-        }
+        Self::new_hyperlink_lines(crate::terminal_hyperlinks::annotate_web_urls(lines))
     }
 
     pub(crate) fn new_hyperlink_lines(lines: Vec<HyperlinkLine>) -> Self {
-        Self { lines }
+        Self {
+            lines,
+            routine_subagent_event: false,
+        }
     }
 
     pub(crate) fn with_tool_header(self, count: usize) -> LabeledToolCell<Self> {
