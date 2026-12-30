@@ -1076,6 +1076,10 @@ pub struct Tui {
     #[serde(default = "default_true")]
     pub collapse_turn_details: bool,
 
+    /// Fold routine subagent activity when `collapse_turn_details` is enabled. Defaults to `false`.
+    #[serde(default)]
+    pub collapse_subagent_activity: bool,
+
     /// Maximum width of the conversation and prompt box, in terminal columns.
     /// Unset uses the available width. Raw inline scrollback keeps native terminal wrapping.
     #[serde(default, deserialize_with = "deserialize_max_conversation_width")]
