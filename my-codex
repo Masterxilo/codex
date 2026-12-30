@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+target="$(dirname -- "$0")/codex-rs/target"
+exe="$target/my-codex/bin/codex"
+if [[ ! -f "$exe" ]]; then
+  exe="$target/release/codex"
+fi
+exec "$exe" --profile my-codex "$@"
