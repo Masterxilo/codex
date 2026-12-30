@@ -7,6 +7,7 @@ use crate::history_cell::AgentMessageCell;
 use crate::history_cell::FinalMessageSeparator;
 use crate::history_cell::ReasoningSummaryCell;
 use crate::history_cell::UserHistoryCell;
+use crate::history_cell::WebHyperlinkHistoryCell;
 use crate::history_cell::WebSearchCell;
 use crate::history_cell::activity_preview::clipped_line;
 use codex_protocol::models::MessagePhase;
@@ -38,7 +39,9 @@ impl TurnRow {
     /// Only the first command can share its cell with a separate group control.
     pub(super) fn first_command(&self) -> Option<&String> {
         match self {
-            Self::Tools(group) if group.call_count > 1 => group.command.as_ref(),
+            Self::Tools(group) if group.call_count + group.subagent_events > 1 => {
+                group.command.as_ref()
+            }
             _ => None,
         }
     }
@@ -64,7 +67,7 @@ impl TurnRow {
         {
             let nested = self.first_command().is_some();
             let open = if nested { first_open } else { expanded };
-            if command.is_some() && open {
+            if (command.is_some() && open) || is_subagent_event(cell) {
                 lines = bidi::session_lines(cell.expanded_hyperlink_lines(width), bidi_layout);
             }
             let arrow = if open { "▾" } else { "▸" };
@@ -90,7 +93,7 @@ impl TurnRow {
         let mut layout = TextLayout::new(lines, width);
         let Some(group) = group else { return layout };
         layout.first_command = first;
-        let label = group.label();
+        let label = with_subagent_events(group.subagent_events, group.label());
         let arrow = if expanded {
             "▾"
         } else if group
@@ -108,6 +111,7 @@ impl TurnRow {
 
 #[derive(Default)]
 pub(super) struct TurnDetails {
+    collapse_subagent_activity: bool,
     // Rows follow canonical cell order, followed by one slot for the live tail.
     rows: Vec<Entry>,
     start: usize,
@@ -132,9 +136,26 @@ pub(crate) struct ToolGroup {
     command: Option<String>,
     ids: Vec<String>,
     call_count: usize,
+    subagent_events: usize,
     last_call: Option<String>,
     explored: usize,
     ran: usize,
+}
+
+fn is_subagent_event(cell: &dyn HistoryCell) -> bool {
+    cell.as_any()
+        .downcast_ref::<WebHyperlinkHistoryCell>()
+        .is_some_and(|cell| cell.routine_subagent_event)
+}
+
+fn with_subagent_events(count: usize, label: String) -> String {
+    if count == 0 {
+        return label;
+    }
+    let noun = if count == 1 { "event" } else { "events" };
+    let label = label.trim_start_matches("• ");
+    let separator = if label.is_empty() { "" } else { " · " };
+    format!("{count} subagent {noun}{separator}{label}")
 }
 
 pub(super) fn is_command(cell: &dyn HistoryCell) -> bool {
@@ -175,6 +196,7 @@ impl ToolGroup {
         if let Some(anchor) = self.anchor {
             let mut group = std::mem::take(self);
             if group.call_count == 1
+                && group.subagent_events == 0
                 && cells
                     .get(anchor)
                     .and_then(|cell| cell.as_any().downcast_ref::<WebSearchCell>())
@@ -209,7 +231,7 @@ impl ToolGroup {
         if lines.next().is_some() {
             label.push_str(" …");
         }
-        if count > 1 {
+        if count > 1 && self.subagent_events == 0 {
             return format!("{count} tool calls · {label}");
         }
         label
@@ -256,6 +278,7 @@ impl TurnDetails {
         let mut separator = None;
         let mut fold = false;
         let mut hidden_count = 0;
+        let mut hidden_events = 0;
         let mut searches = std::collections::HashSet::new();
         for (index, cell) in cells.iter().enumerate().rev() {
             if crate::thread_transcript::is_hidden_activity_detail(cell) {
@@ -280,6 +303,7 @@ impl TurnDetails {
             let markdown = any.downcast_ref::<AgentMarkdownCell>();
             let phase = markdown.and_then(|message| message.phase.as_ref());
             let calls = cell.tool_call_labels();
+            let event = self.collapse_subagent_activity && is_subagent_event(cell.as_ref());
             if let Some(done) = any.downcast_ref::<FinalMessageSeparator>() {
                 // /review can complete another turn under the same prompt.
                 // A live timestamp can arrive immediately after an untimed replay marker.
@@ -300,13 +324,15 @@ impl TurnDetails {
             } else if fold
                 && phase != Some(&MessagePhase::PartialAnswer)
                 && has_prompt
-                && (!calls.is_empty()
+                && (event
+                    || !calls.is_empty()
                     || markdown.is_some()
                     || any.is::<AgentMessageCell>()
                     || any.is::<ReasoningSummaryCell>())
             {
                 rows[index].parent = Some(start);
                 hidden_count += calls.len().max(1);
+                hidden_events += usize::from(event);
                 if let Some((at, done)) = separator.take() {
                     rows[at].row = Some(TurnRow::Hidden);
                     completion.get_or_insert(done);
@@ -315,10 +341,18 @@ impl TurnDetails {
             if cell.is_pending_tool() {
                 self.pending.push((start + index, calls.clone()));
             }
+            // A completed turn's prompt already folds these events and opens their links directly.
+            let live_event = event && rows[index].parent.is_none();
             // Keep the patch's inline diff disclosure available for approval.
-            if calls.is_empty() || any.is::<crate::history_cell::PatchHistoryCell>() {
+            if (calls.is_empty() && !live_event)
+                || (self.collapse_subagent_activity
+                    && rows[index].parent.is_some()
+                    && any.is::<crate::multi_agents::CollabHistoryCell>())
+                || any.is::<crate::history_cell::PatchHistoryCell>()
+            {
                 group.finish(rows, cells);
             } else {
+                group.subagent_events += usize::from(live_event);
                 if let Some(exec) = any.downcast_ref::<crate::exec_cell::ExecCell>()
                     && !exec.is_active()
                     && exec.iter_calls().all(|call| {
@@ -391,13 +425,14 @@ impl TurnDetails {
         if hidden_count > 0 {
             let label = completion
                 .and_then(FinalMessageSeparator::display_label)
-                .unwrap_or_else(|| match hidden_count {
+                .unwrap_or_else(|| match hidden_count - hidden_events {
+                    0 => String::new(),
                     1 => "1 previous message".into(),
                     count => format!("{count} previous messages"),
                 });
             rows[0].row = Some(TurnRow::Prompt {
                 id: format!("turn:{:?}", rows[0].key),
-                label,
+                label: with_subagent_events(hidden_events, label),
             });
         }
     }
@@ -435,7 +470,11 @@ impl TranscriptView {
         enabled: bool,
         active: Option<&dyn HistoryCell>,
     ) {
-        if self.turn_details.is_some() != enabled {
+        let current = self
+            .turn_details
+            .as_ref()
+            .map(|d| d.collapse_subagent_activity);
+        if current != enabled.then_some(self.collapse_subagent_activity) {
             self.selection = None;
             self.select_mode = None;
             self.copy_mode = None;
@@ -443,7 +482,10 @@ impl TranscriptView {
             self.live_key = None;
             self.cache.clear();
             self.release_live_reading();
-            self.turn_details = enabled.then(TurnDetails::default);
+            self.turn_details = enabled.then(|| TurnDetails {
+                collapse_subagent_activity: self.collapse_subagent_activity,
+                ..Default::default()
+            });
         }
         let snapshot = self
             .selection

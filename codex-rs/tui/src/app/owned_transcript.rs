@@ -185,6 +185,7 @@ impl ThreadView {
         let chat_widget = &self.chat_widget;
         let transcript_width = chat_widget.history_wrap_width(width);
         let view = &mut self.transcript_view;
+        view.collapse_subagent_activity = settings.tui.collapse_subagent_activity;
         view.mouse_scroll_speed = settings.tui.mouse_scroll_speed.unwrap_or(1.0);
         view.copy_on_select = settings.copy_on_select();
         view.copy_on_select_clear_selection = settings.tui.copy_on_select_clear_selection;
